@@ -7,12 +7,13 @@ A FastAPI endpoint that uses Gemini to classify a customer review and return its
 1. Install dependencies with `uv sync`.
 2. Set `GEMINI_API_KEY` in your environment or in a `.env` file. `GOOGLE_API_KEY` also works.
 3. Start the API with `uv run fastapi dev api.py`.
+4. In a second terminal, start the UI with `uv run streamlit run app.py`.
 
 Open `http://127.0.0.1:8000/docs` for the interactive API documentation.
 
-To use the Streamlit interface, run `uv run streamlit run app.py`. It analyzes each non-empty line as a separate review and shows the results in a table. The Streamlit app uses the same analysis code directly, so the FastAPI server does not need to be running.
+The Streamlit interface sends each non-empty line to `POST /analyze` and shows the results in a table. It loads saved history from `GET /analyses`. The API must be running while you use the UI. Set `API_URL` if the API is not at `http://127.0.0.1:8000`.
 
-Successful analyses are saved in the local `feedback.db` SQLite file and appear in **Saved analyses** when you reopen the app. You can download the saved records as CSV. Keep this database file if you want to retain your history; local files may not persist on some cloud hosting platforms.
+The API saves successful analyses in the local `feedback.db` SQLite file. They appear in **Saved analyses** when you reopen the app, and you can download them as CSV. Keep this database file if you want to retain your history; local files may not persist on some cloud hosting platforms.
 
 Send a review to `POST /analyze`:
 

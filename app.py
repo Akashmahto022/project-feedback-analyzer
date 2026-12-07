@@ -1,12 +1,14 @@
 import csv
-import sqlite3
+import os
 from io import StringIO
 
+import requests
 import streamlit as st
-from fastapi import HTTPException
+from dotenv import load_dotenv
 
-from api import Review, analyze
-from storage import init_db, list_analyses, save_analysis
+
+load_dotenv()
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 
 st.set_page_config(
@@ -31,7 +33,6 @@ st.markdown(
 
 st.title("📝 Customer Feedback Analyzer")
 st.write("Paste your customer reviews below, one review per line.")
-init_db()
 
 with st.form("reviews_form"):
     reviews_text = st.text_area(
@@ -54,23 +55,38 @@ if submitted:
         with st.spinner(f"Analyzing {len(reviews)} review(s)..."):
             for number, text in enumerate(reviews, start=1):
                 try:
-                    result = analyze(Review(text=text))
+                    response = requests.post(
+                        f"{API_URL}/analyze",
+                        json={"text": text},
+                        timeout=60,
+                    )
+                    response.raise_for_status()
+                    result = response.json()
                     st.session_state["results"].append(
                         {
                             "Review": text,
-                            "Sentiment": result.label.title(),
-                            "Score": result.score,
-                            "Theme": result.theme,
+                            "Sentiment": result["label"].title(),
+                            "Score": result["score"],
+                            "Theme": result["theme"],
                         }
                     )
-                    try:
-                        save_analysis(text, result.label, result.score, result.theme)
-                    except sqlite3.Error:
-                        st.session_state["errors"].append(
-                            f"Review {number}: analyzed, but could not be saved."
-                        )
-                except HTTPException as exc:
-                    st.session_state["errors"].append(f"Review {number}: {exc.detail}")
+                except requests.ConnectionError:
+                    st.session_state["errors"].append(
+                        f"Review {number}: Cannot connect to the API. Start it with `uv run fastapi dev api.py`."
+                    )
+                    break
+                except requests.RequestException as exc:
+                    detail = "The API could not analyze this review."
+                    if exc.response is not None:
+                        try:
+                            detail = exc.response.json().get("detail", detail)
+                        except ValueError:
+                            pass
+                    st.session_state["errors"].append(f"Review {number}: {detail}")
+                except (KeyError, ValueError):
+                    st.session_state["errors"].append(
+                        f"Review {number}: The API returned an unexpected response."
+                    )
 
 if st.session_state.get("results"):
     results = st.session_state["results"]
@@ -90,7 +106,14 @@ if st.session_state.get("results"):
 for error in st.session_state.get("errors", []):
     st.error(error)
 
-history = list_analyses()
+history = []
+try:
+    response = requests.get(f"{API_URL}/analyses", timeout=5)
+    response.raise_for_status()
+    history = response.json()
+except requests.RequestException:
+    st.caption("Saved analyses are available when the API server is running.")
+
 if history:
     with st.expander(f"Saved analyses ({len(history)})"):
         st.dataframe(history, hide_index=True, width="stretch")

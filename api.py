@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import time
 from typing import Literal
 
@@ -7,6 +8,8 @@ from fastapi import FastAPI, HTTPException
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, Field, field_validator
+
+from storage import init_db, list_analyses, save_analysis
 
 
 load_dotenv()
@@ -30,6 +33,14 @@ class Analysis(BaseModel):
     label: Literal["positive", "negative", "neutral"]
     score: int = Field(ge=1, le=5)
     theme: str = Field(min_length=1, description="Main topic of the review in one word")
+
+
+class SavedAnalysis(BaseModel):
+    analyzed_at: str
+    review: str
+    sentiment: Literal["positive", "negative", "neutral"]
+    score: int = Field(ge=1, le=5)
+    theme: str
 
 
 @app.post(
@@ -60,7 +71,10 @@ def analyze(review: Review) -> Analysis:
                 )
             if response.parsed is None:
                 raise ValueError("Gemini returned no analysis")
-            return Analysis.model_validate(response.parsed)
+            analysis = Analysis.model_validate(response.parsed)
+            init_db()
+            save_analysis(review.text, analysis.label, analysis.score, analysis.theme)
+            return analysis
         except errors.ServerError as exc:
             if exc.code != 503:
                 raise HTTPException(status_code=502, detail="Could not analyze the review") from exc
@@ -70,5 +84,16 @@ def analyze(review: Review) -> Analysis:
                     detail="Gemini is temporarily busy. Please try again shortly.",
                 ) from exc
             time.sleep(2**attempt)
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=500, detail="Analysis completed but could not be saved") from exc
         except Exception as exc:
             raise HTTPException(status_code=502, detail="Could not analyze the review") from exc
+
+
+@app.get("/analyses", response_model=list[SavedAnalysis])
+def get_analyses() -> list[dict]:
+    try:
+        init_db()
+        return list_analyses()
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=500, detail="Could not load saved analyses") from exc
